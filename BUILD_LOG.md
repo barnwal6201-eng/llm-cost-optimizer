@@ -1,0 +1,8 @@
+# Build Log
+
+## Day 1 - 2026-12-15
+**Hours worked:** 3
+**Shipped today:** Repo setup, Next.js + TypeScript + Tailwind project, required docs skeleton, GitHub Actions CI (lint + type-check), green CI on main.
+**Learned:** How CI checks differ from local checks. Local `tsc` passed because of generated `.next/types`, but CI failed on `LayoutProps`. Always test on a clean clone.
+**Stuck on:** Copy-pasting Next.js files over my own folder (create-next-app refused non-empty folder). Also PowerShell does not understand `mkdir -p`.
+**Tomorrow:** Build the cost engine (pure TypeScript, no AI) with tests, and start pricing data in PRICING_SOURCES.md.
