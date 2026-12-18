@@ -6,3 +6,10 @@
 **Learned:** How CI checks differ from local checks. Local `tsc` passed because of generated `.next/types`, but CI failed on `LayoutProps`. Always test on a clean clone.
 **Stuck on:** Copy-pasting Next.js files over my own folder (create-next-app refused non-empty folder). Also PowerShell does not understand `mkdir -p`.
 **Tomorrow:** Build the cost engine (pure TypeScript, no AI) with tests, and start pricing data in PRICING_SOURCES.md.
+
+## Day 4 — 2026-12-18
+**Hours worked:** 3
+**Shipped today:** Pricing data layer with sources, and the cost engine with tests.
+**Learned:** Prompt caching prices differ a lot by provider, so each one needs its own source.
+**Stuck on:** An AI agent broke PRICING_SOURCES.md; restored it from git.
+**Tomorrow:** Intake feature (LLM + zod validation).
