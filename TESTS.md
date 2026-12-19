@@ -1,0 +1,22 @@
+# Tests
+
+## How to Run
+
+Run the full Vitest suite:
+
+```bash
+npm test
+```
+
+Additional project checks:
+
+```bash
+npm run lint
+npx tsc --noEmit
+```
+
+## Test Files
+
+- `tests/pricing.test.ts` — Verifies the seed pricing catalog (`src/lib/pricing/models.ts`) covers all 6 providers, has unique model IDs, non-negative input/output/cached prices, valid batch discount multipliers `(0, 1]`, `YYYY-MM-DD` check dates, and valid `https:` `sourceUrl` values.
+- `tests/cost.test.ts` — Verifies the deterministic cost engine (`src/lib/cost/engine.ts`) and 5-step optimisation pipeline (`src/lib/cost/optimise.ts`), including no double counting of caching on replaced models, the `"honest small savings"` flag under `$50/mo`, zero savings for `null` cache or batch fields, exact summation of lever savings to total reduction, `must_stay_frontier` tier enforcement, `cheapest_that_works` task-tier gating, and unrounded intermediate math.
+- `tests/intake.test.ts` — Verifies the plain-English intake schema and `POST /api/intake` route (`src/lib/intake/schema.ts`, `src/app/api/intake/route.ts`) with a mocked LLM caller (no real API calls): valid LLM JSON returns `ok: true`, invalid JSON / missing fields / wrong types / out-of-range shares / unknown models return `ok: false` without invoking the cost engine, empty or >1000-character inputs return HTTP `400`, LLM timeouts/errors return `ok: false` (never `500`), and per-IP rate limiting returns HTTP `429`.
