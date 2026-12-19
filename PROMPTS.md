@@ -41,7 +41,7 @@ Rules:
 - provider: "google", modelId: "gemini-4-neon" (Gemini 4 Neon, tier: mid)
 - provider: "google", modelId: "gemini-3.8-flash" (Gemini 3.8 Flash, tier: mid)
 - provider: "google", modelId: "gemini-3.5-flash-lite" (Gemini 3.5 Flash-Lite, tier: small)
-- provider: "mistral", modelId: "mistral-large-latest" (Mistral Large 4, tier: frontier)
+- provider: "mistral", modelId: "mistral-large-latest" (Mistral Large 4, tier: mid)
 - provider: "mistral", modelId: "mistral-5-flash" (Mistral 5 Flash, tier: mid)
 - provider: "mistral", modelId: "mistral-small-latest" (Mistral Small 4, tier: mid)
 - provider: "mistral", modelId: "mistral-5-nano" (Mistral 5 Nano, tier: small)

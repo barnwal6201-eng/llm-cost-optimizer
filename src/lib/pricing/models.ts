@@ -187,7 +187,7 @@ export const MODELS: readonly Model[] = [
     id: "mistral-large-latest",
     provider: "mistral",
     displayName: "Mistral Large 4",
-    qualityTier: "frontier",
+    qualityTier: "mid",
     price: {
       inputPerMTok: 0.7,
       outputPerMTok: 2.1,
