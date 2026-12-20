@@ -17,3 +17,9 @@
 **Learned:** Zod validates LLM output so bad JSON never reaches the cost engine. Tests that fake the LLM are faster and cost nothing.
 **Stuck on:** Next.js build warned about a parent folder's lock file. Benchmark numbers from AI-generated docs need checking against the real links.
 **Tomorrow:** Database, lead capture, email, and shareable result URL.
+
+## Day 4 — 2026-12-20
+**Shipped today:** $5/day LLM budget cap using a Supabase `reserve_llm_budget` function. Leads and reports tables with RLS and service-role grants. UI for saving the report and capturing email on the results page. Shareable report page at `/r/[id]`.
+**Learned:** Supabase does not grant API access to new tables by default, so the server got "permission denied" until I ran the grants. The terminal log showed the real error, while the UI only showed "Could not save".
+**Stuck on:** The "Unrecognized keys" bug. The report schema is strict, and the client sent fields it does not allow, so save returned 400 until the payload was limited to the allowed fields.
+**Tomorrow:** Vercel deploy with environment variables, README completion, and the remaining docs.
