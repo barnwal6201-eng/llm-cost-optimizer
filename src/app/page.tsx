@@ -100,7 +100,11 @@ export default function HomePage() {
 
       const data = (await response.json()) as IntakeResponse;
       if (!data.ok) {
-        setIntakeMessage({ kind: "error", text: data.reason });
+        const message =
+          data.reason === "budget_exhausted"
+            ? "Today's $5 AI intake budget has been reached. Please fill in the manual form below."
+            : data.reason;
+        setIntakeMessage({ kind: "error", text: message });
         updateFormStore((prev) => ({ ...prev, sourceMode: "manual" }));
         setIsManualOpen(true);
         return;

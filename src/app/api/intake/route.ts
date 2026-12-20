@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
+import {
+  MAX_INTAKE_OUTPUT_TOKENS,
+  estimateMaxCostUsd,
+  getIntakeModel,
+  reserveBudget,
+  settleBudget,
+} from "@/lib/budget/daily-cap";
 import { DEFAULT_LLM_TIMEOUT_MS, callIntakeLlm } from "@/lib/intake/llm";
+import { INTAKE_SYSTEM_PROMPT } from "@/lib/intake/prompt";
 import { checkRateLimit } from "@/lib/intake/rate-limit";
 import {
   IntakePayloadSchema,
@@ -42,6 +50,8 @@ function jsonResponse(body: IntakeResponse, status: number): NextResponse {
 export async function POST(request: Request): Promise<NextResponse> {
   try {
     const clientIp = extractClientIp(request);
+    // Per-IP rate limiting stays in memory per instance for now; the hard $5 daily
+    // spend cap is enforced globally across server instances via Supabase.
     const rateCheck = checkRateLimit(clientIp);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -86,12 +96,37 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
+    // Conservative worst-case input estimate (~3 chars/token) + fixed 800 max output tokens.
+    const intakeModel = getIntakeModel();
+    const estimatedInputTokens = Math.ceil(
+      (INTAKE_SYSTEM_PROMPT.length + parsedRequest.data.text.length) / 3,
+    );
+    const worstCaseCostUsd = estimateMaxCostUsd(
+      estimatedInputTokens,
+      MAX_INTAKE_OUTPUT_TOKENS,
+      intakeModel,
+    );
+
+    const reserved = await reserveBudget(worstCaseCostUsd);
+    if (!reserved) {
+      return jsonResponse({ ok: false, reason: "budget_exhausted" }, 200);
+    }
+
     let rawLlmOutput: string;
+    let settledCostUsd = worstCaseCostUsd;
+
     try {
       rawLlmOutput = await callIntakeLlm(
         parsedRequest.data.text,
         apiKey,
         DEFAULT_LLM_TIMEOUT_MS,
+        (usage) => {
+          settledCostUsd = estimateMaxCostUsd(
+            usage.promptTokens,
+            usage.completionTokens,
+            intakeModel,
+          );
+        },
       );
     } catch (error) {
       const isTimeout =
@@ -110,6 +145,8 @@ export async function POST(request: Request): Promise<NextResponse> {
         },
         200,
       );
+    } finally {
+      await settleBudget(worstCaseCostUsd, settledCostUsd);
     }
 
     let parsedJson: unknown;
