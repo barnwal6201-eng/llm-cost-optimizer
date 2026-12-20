@@ -97,13 +97,32 @@ export function currentMonthlyCost(line: WorkloadLine): number {
 }
 
 /**
+ * Computes monthly cost of running `line` on `model` after applying all
+ * supported model-specific discounts (prompt caching, then batch API).
+ */
+export function effectiveCostForModel(line: WorkloadLine, model: Model): number {
+  const listCost = monthlyCostForModel(line, model);
+  const cacheSaved = Math.min(listCost, promptCachingSavings(line, model));
+  const postCachingCost = listCost - cacheSaved;
+  const batchSaved = Math.min(
+    postCachingCost,
+    batchSavings(line, model, postCachingCost),
+  );
+  return postCachingCost - batchSaved;
+}
+
+/**
  * Finds the cheapest model in `MODELS` matching `allowedTiers` (and optionally
  * restricted to `provider`), breaking exact cost ties in favor of `preferModelId`.
  */
 export function findCheapestModel(
   line: WorkloadLine,
   allowedTiers: readonly QualityTier[],
-  options?: { provider?: Provider; preferModelId?: string },
+  options?: {
+    provider?: Provider;
+    preferModelId?: string;
+    useEffectiveCost?: boolean;
+  },
 ): Model | null {
   const candidates = MODELS.filter((model) => {
     if (!allowedTiers.includes(model.qualityTier)) {
@@ -119,15 +138,19 @@ export function findCheapestModel(
     return null;
   }
 
+  const costFn = options?.useEffectiveCost
+    ? effectiveCostForModel
+    : monthlyCostForModel;
+
   let best = candidates[0];
-  let bestCost = monthlyCostForModel(line, best);
+  let bestCost = costFn(line, best);
 
   for (let i = 1; i < candidates.length; i += 1) {
     const candidate = candidates[i];
-    const candidateCost = monthlyCostForModel(line, candidate);
-    const isTie = candidateCost === bestCost;
+    const candidateCost = costFn(line, candidate);
+    const isTie = Math.abs(candidateCost - bestCost) < 1e-12;
     if (
-      candidateCost < bestCost ||
+      candidateCost < bestCost - 1e-12 ||
       (isTie && candidate.id === options?.preferModelId)
     ) {
       best = candidate;
@@ -139,50 +162,88 @@ export function findCheapestModel(
 }
 
 /**
- * Finds the cheapest downgrade option (same-provider and cross-provider) whose
- * qualityTier meets the requirement for `line.taskType` without increasing cost.
+ * Finds the cheapest eligible model (same-provider and cross-provider) whose
+ * qualityTier meets the requirement for `line.taskType`, comparing models after
+ * all supported discounts (prompt caching and batching), including staying.
+ *
+ * When the current model does not meet `allowedTiers` (e.g. a small model with
+ * `must_stay_frontier`), never keeps the ineligible model: returns the cheapest
+ * eligible model and flags `qualityRequirementMet = false`.
  */
 export function downgradeOption(line: WorkloadLine): DowngradeOption {
   const currentModel = requireModel(line.modelId);
-  const currentCost = monthlyCostForModel(line, currentModel);
+  const currentListCost = monthlyCostForModel(line, currentModel);
+  const currentEffectiveCost = effectiveCostForModel(line, currentModel);
   const allowedTiers =
     ALLOWED_TIERS_BY_REQUIREMENT[line.qualityRequirement][line.taskType];
+  const currentMeetsRequirement = allowedTiers.includes(
+    currentModel.qualityTier,
+  );
 
   const sameProviderCandidate = findCheapestModel(line, allowedTiers, {
     provider: currentModel.provider,
-    preferModelId: currentModel.id,
+    preferModelId: currentMeetsRequirement ? currentModel.id : undefined,
+    useEffectiveCost: true,
   });
-  const sameProviderBest =
-    sameProviderCandidate &&
-    monthlyCostForModel(line, sameProviderCandidate) <= currentCost
-      ? sameProviderCandidate
-      : currentModel;
 
   const crossProviderCandidate = findCheapestModel(line, allowedTiers, {
-    preferModelId: sameProviderBest.id,
+    preferModelId:
+      sameProviderCandidate?.id ??
+      (currentMeetsRequirement ? currentModel.id : undefined),
+    useEffectiveCost: true,
   });
-  const crossProviderBest =
-    crossProviderCandidate &&
-    monthlyCostForModel(line, crossProviderCandidate) <= currentCost
-      ? crossProviderCandidate
-      : currentModel;
 
-  const sameProviderCost = monthlyCostForModel(line, sameProviderBest);
-  const crossProviderCost = monthlyCostForModel(line, crossProviderBest);
+  let sameProviderBest: Model;
+  let crossProviderBest: Model;
+  let recommendedModel: Model;
 
-  // Prefer staying on the same provider when a cross-provider switch saves nothing extra.
-  const recommendedModel =
-    crossProviderCost < sameProviderCost ? crossProviderBest : sameProviderBest;
-  const recommendedCost = monthlyCostForModel(line, recommendedModel);
+  if (currentMeetsRequirement) {
+    sameProviderBest =
+      sameProviderCandidate &&
+      effectiveCostForModel(line, sameProviderCandidate) <=
+        currentEffectiveCost + 1e-12
+        ? sameProviderCandidate
+        : currentModel;
+
+    crossProviderBest =
+      crossProviderCandidate &&
+      effectiveCostForModel(line, crossProviderCandidate) <=
+        currentEffectiveCost + 1e-12
+        ? crossProviderCandidate
+        : currentModel;
+
+    const sameEffective = effectiveCostForModel(line, sameProviderBest);
+    const crossEffective = effectiveCostForModel(line, crossProviderBest);
+
+    // Prefer staying on the same provider when a cross-provider switch saves nothing extra.
+    recommendedModel =
+      crossEffective < sameEffective - 1e-12
+        ? crossProviderBest
+        : sameProviderBest;
+  } else {
+    // Current model does not meet the required tier (e.g. small model + must_stay_frontier).
+    sameProviderBest = sameProviderCandidate ?? currentModel;
+    crossProviderBest = crossProviderCandidate ?? currentModel;
+    recommendedModel = crossProviderBest;
+  }
+
+  const recommendedListCost = monthlyCostForModel(line, recommendedModel);
+  const qualityRequirementMessage = currentMeetsRequirement
+    ? null
+    : line.qualityRequirement === "must_stay_frontier"
+      ? "Your requirement needs a frontier model; this is the cheapest one that meets it."
+      : `Your requirement needs a ${allowedTiers.join(" or ")} model; this is the cheapest one that meets it.`;
 
   return {
     currentModel,
     sameProviderBest,
     crossProviderBest,
     recommendedModel,
-    currentMonthlyCost: currentCost,
-    recommendedMonthlyCost: recommendedCost,
-    savings: Math.max(0, currentCost - recommendedCost),
+    currentMonthlyCost: currentListCost,
+    recommendedMonthlyCost: recommendedListCost,
+    savings: currentListCost - recommendedListCost,
+    qualityRequirementMet: currentMeetsRequirement,
+    qualityRequirementMessage,
   };
 }
 
@@ -231,7 +292,8 @@ export function batchSavings(
 
 /**
  * Monthly savings when an assumed `easyShare` (default 0.3, an assumption) of
- * requests are routed from `currentModel` to `cheapModel`.
+ * requests are routed from `currentModel` to `cheapModel`, pricing each traffic
+ * segment separately with its own rates, caching, and batch discounts.
  */
 export function routingSavings(
   line: WorkloadLine,
@@ -244,13 +306,16 @@ export function routingSavings(
     return 0;
   }
 
-  const currentCost = monthlyCostForModel(line, currentModel);
-  const cheapCost = monthlyCostForModel(line, cheapModel);
-  if (cheapCost >= currentCost) {
+  const currentEffectiveCost = effectiveCostForModel(line, currentModel);
+  const cheapEffectiveCost = effectiveCostForModel(line, cheapModel);
+  if (cheapEffectiveCost >= currentEffectiveCost) {
     return 0;
   }
 
-  return clampShare(easyShare) * (currentCost - cheapCost);
+  return Math.max(
+    0,
+    clampShare(easyShare) * (currentEffectiveCost - cheapEffectiveCost),
+  );
 }
 
 /**

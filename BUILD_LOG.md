@@ -6,8 +6,14 @@
 **Stuck on:** Copy-pasting Next.js files over my own folder (create-next-app refused non-empty folder). Also PowerShell does not understand `mkdir -p`.
 **Tomorrow:** Build the cost engine (pure TypeScript, no AI) with tests, and start pricing data in PRICING_SOURCES.md.
 
-## Day 4 — 2026-12-18
+## Day 2 — 2026-12-18
 **Shipped today:** Pricing data layer with sources, and the cost engine with tests.
 **Learned:** Prompt caching prices differ a lot by provider, so each one needs its own source.
 **Stuck on:** An AI agent broke PRICING_SOURCES.md; restored it from git.
 **Tomorrow:** Intake feature (LLM + zod validation).
+
+## Day 3 — 2026-12-19
+**Shipped today:** Plain-English intake (zod schema, API route with fallback, tests). Workload form with saved state. Results page with lever breakdown and honest-savings rules. Tier justifications in MODEL_TIERS.md.
+**Learned:** Zod validates LLM output so bad JSON never reaches the cost engine. Tests that fake the LLM are faster and cost nothing.
+**Stuck on:** Next.js build warned about a parent folder's lock file. Benchmark numbers from AI-generated docs need checking against the real links.
+**Tomorrow:** Database, lead capture, email, and shareable result URL.

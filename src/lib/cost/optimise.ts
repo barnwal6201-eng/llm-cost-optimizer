@@ -47,6 +47,7 @@ function buildReason(params: {
   totalSavings: number;
   honestSmallSavings: boolean;
   steps: readonly LeverResult[];
+  qualityRequirementMessage: string | null;
 }): string {
   const {
     currentModel,
@@ -57,7 +58,12 @@ function buildReason(params: {
     totalSavings,
     honestSmallSavings,
     steps,
+    qualityRequirementMessage,
   } = params;
+
+  if (qualityRequirementMessage) {
+    return `${qualityRequirementMessage} Moving from ${currentModel.displayName} to ${recommendedModel.displayName} changes spend from ${formatWholeDollars(baselineMonthlyCost)}/mo to ${formatWholeDollars(finalMonthlyCost)}/mo.`;
+  }
 
   if (totalSavings <= 0) {
     return `Keep ${currentModel.displayName}; no additional cost reductions apply at ${formatWholeDollars(baselineMonthlyCost)}/mo.`;
@@ -95,20 +101,21 @@ function buildReason(params: {
  * Optimises a single workload line by applying five deterministic levers in a
  * fixed order so no two levers double count the same spend:
  *
- * 1. Model downgrade (changes the base model and per-token rates first; all
- *    subsequent levers must run against the new model's price card, not the old one).
- * 2. Prompt caching (reduces uncached input spend on the new model before any
+ * 1. Model downgrade (compares eligible models after all supported discounts,
+ *    including staying on the current model; changes the base model and rates).
+ * 2. Prompt caching (reduces uncached input spend on the active model before any
  *    request-level percentage discount is applied).
  * 3. Batch API (applies to `batchableShare` of the remaining post-caching cost).
- * 4. Routing (scales `easyShare` savings against the remaining post-batch cost
- *    so previously discounted spend is not discounted a second time).
+ * 4. Routing (prices the primary segment on the active model and `easyShare` on
+ *    the cheap model separately using each model's own caching and batch rates,
+ *    so one model's batch discount is never inherited by the other).
  * 5. Committed capacity (applies the assumed flat 20% volume commitment discount
  *    last, on whatever net spend remains).
  */
 export function optimiseLine(line: WorkloadLine): LineOptimisationReport {
   const baselineMonthlyCost = currentMonthlyCost(line);
 
-  // 1. Model downgrade
+  // 1. Model downgrade (or upgrade when current model violates qualityRequirement)
   const downgrade = downgradeOption(line);
   const currentModel = downgrade.currentModel;
   const recommendedModel = downgrade.recommendedModel;
@@ -127,22 +134,19 @@ export function optimiseLine(line: WorkloadLine): LineOptimisationReport {
   );
   const costAfterBatch = costAfterPromptCaching - batchLeverSavings;
 
-  // 4. Routing (scaled to remaining post-batch cost so earlier discounts are not double counted)
+  // 4. Routing (prices each traffic segment separately with its own rates, caching, and batch discount)
   const routingTarget = selectRoutingTarget(line, recommendedModel);
-  const rawRoutingSavings = routingTarget
-    ? routingSavings(
-        line,
-        recommendedModel,
-        routingTarget,
-        DEFAULT_ROUTING_EASY_SHARE,
+  const routingLeverSavings = routingTarget
+    ? Math.min(
+        costAfterBatch,
+        routingSavings(
+          line,
+          recommendedModel,
+          routingTarget,
+          DEFAULT_ROUTING_EASY_SHARE,
+        ),
       )
     : 0;
-  const routingShareOfDowngradedCost =
-    costAfterDowngrade > 0 ? rawRoutingSavings / costAfterDowngrade : 0;
-  const routingLeverSavings =
-    rawRoutingSavings > 0
-      ? Math.min(costAfterBatch, costAfterBatch * routingShareOfDowngradedCost)
-      : 0;
   const routedCheapModel = routingLeverSavings > 0 ? routingTarget : null;
   const costAfterRouting = costAfterBatch - routingLeverSavings;
 
@@ -155,7 +159,8 @@ export function optimiseLine(line: WorkloadLine): LineOptimisationReport {
 
   const finalMonthlyCost = costAfterCommittedCapacity;
   const totalSavings = baselineMonthlyCost - finalMonthlyCost;
-  const honestSmallSavings = totalSavings < SMALL_SAVINGS_THRESHOLD_USD;
+  const honestSmallSavings =
+    totalSavings >= 0 && totalSavings < SMALL_SAVINGS_THRESHOLD_USD;
   const savingsFlag = honestSmallSavings ? "honest small savings" : null;
 
   const steps: LeverResult[] = [
@@ -164,11 +169,12 @@ export function optimiseLine(line: WorkloadLine): LineOptimisationReport {
       costBefore: baselineMonthlyCost,
       costAfter: costAfterDowngrade,
       savings: downgradeSavings,
-      applied: downgradeSavings > 0,
-      detail:
-        recommendedModel.id !== currentModel.id
-          ? `Downgraded from ${currentModel.displayName} to ${recommendedModel.displayName}.`
-          : `Kept ${currentModel.displayName}; no cheaper eligible model.`,
+      applied: downgradeSavings !== 0,
+      detail: downgrade.qualityRequirementMessage
+        ? downgrade.qualityRequirementMessage
+        : recommendedModel.id !== currentModel.id
+          ? `Switched from ${currentModel.displayName} to ${recommendedModel.displayName} based on lowest post-discount cost.`
+          : `Kept ${currentModel.displayName}; cheapest eligible option after supported discounts.`,
     },
     {
       lever: "prompt_caching",
@@ -199,8 +205,8 @@ export function optimiseLine(line: WorkloadLine): LineOptimisationReport {
       savings: routingLeverSavings,
       applied: routingLeverSavings > 0,
       detail: routedCheapModel
-        ? `Assumed ${Math.round(DEFAULT_ROUTING_EASY_SHARE * 100)}% easy requests routed to ${routedCheapModel.displayName}.`
-        : "No cheaper eligible routing target available.",
+        ? `Assumed ${Math.round(DEFAULT_ROUTING_EASY_SHARE * 100)}% easy requests routed to ${routedCheapModel.displayName} using its own discounts.`
+        : "No cheaper eligible routing target available after discounts.",
     },
     {
       lever: "committed_capacity",
@@ -221,6 +227,7 @@ export function optimiseLine(line: WorkloadLine): LineOptimisationReport {
     totalSavings,
     honestSmallSavings,
     steps,
+    qualityRequirementMessage: downgrade.qualityRequirementMessage,
   });
 
   return {
@@ -233,6 +240,7 @@ export function optimiseLine(line: WorkloadLine): LineOptimisationReport {
     totalSavings,
     honestSmallSavings,
     savingsFlag,
+    qualityRequirementMet: downgrade.qualityRequirementMet,
     costAfterStep: {
       afterDowngrade: costAfterDowngrade,
       afterPromptCaching: costAfterPromptCaching,

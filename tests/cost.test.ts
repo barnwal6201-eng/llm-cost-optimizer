@@ -30,13 +30,13 @@ function makeLine(overrides: Partial<WorkloadLine> = {}): WorkloadLine {
 
 describe("cost engine & optimiseLine", () => {
   it("gives zero caching savings from a replaced model (no double counting)", () => {
-    // gpt-6.3-astra supports caching ($8.00 -> $0.40), whereas the cheapest
-    // "mid" replacement (mistral-small-latest, $0.15/$0.60) has cachedInputPerMTok: null.
+    // gpt-6.3-astra supports caching ($8.00 -> $0.40), whereas with 20% prefix
+    // the cheapest "mid" replacement (mistral-small-latest, $270) has cachedInputPerMTok: null.
     const line = makeLine({
       modelId: "gpt-6.3-astra",
       taskType: "code_generation",
       qualityRequirement: "good_enough",
-      repeatedPrefixShare: 0.8,
+      repeatedPrefixShare: 0.2,
       batchableShare: 0,
     });
 
@@ -201,5 +201,97 @@ describe("cost engine & optimiseLine", () => {
       100 * ASSUMED_COMMITTED_CAPACITY_DISCOUNT,
       10,
     );
+  });
+
+  it("Bug 1: prices each routing segment separately with its own batch discount ($538.80/mo)", () => {
+    const line = makeLine({
+      modelId: "gpt-6.3-astra",
+      requestsPerMonth: 1_000_000,
+      avgInputTokens: 1_000,
+      avgOutputTokens: 2_000,
+      taskType: "chat",
+      qualityRequirement: "good_enough",
+      repeatedPrefixShare: 0,
+      batchableShare: 1,
+    });
+
+    const report = optimiseLine(line);
+    expect(report.recommendedModel.id).toBe("mistral-small-latest");
+    expect(report.routedCheapModel?.id).toBe("Qwen/Qwen3.5-9B");
+    // 70% Mistral Small 4 ($675 after batch) + 30% Qwen3.5 9B ($670, no batch) = $673.50;
+    // then 20% committed discount -> $538.80/mo (not $458.40).
+    expect(report.costAfterStep.afterRouting).toBeCloseTo(673.5, 10);
+    expect(report.finalMonthlyCost).toBeCloseTo(538.8, 10);
+  });
+
+  it("Bug 2: compares eligible options after supported discounts and keeps Mistral 5 Flash ($97.60 before routing)", () => {
+    const line = makeLine({
+      modelId: "mistral-5-flash",
+      requestsPerMonth: 1_000_000,
+      avgInputTokens: 1_000,
+      avgOutputTokens: 100,
+      taskType: "chat",
+      qualityRequirement: "good_enough",
+      repeatedPrefixShare: 0.8,
+      batchableShare: 0,
+    });
+
+    // Staying on Mistral 5 Flash ($270 - $148 caching = $122; $97.60 after 20% commitment)
+    // is cheaper than switching to Mistral Small 4 ($150 uncached; $120 after commitment).
+    const downgrade = downgradeOption(line);
+    expect(downgrade.recommendedModel.id).toBe("mistral-5-flash");
+
+    const report = optimiseLine(line);
+    expect(report.recommendedModel.id).toBe("mistral-5-flash");
+    expect(report.costAfterStep.afterPromptCaching).toBeCloseTo(122, 10);
+    expect(report.costAfterStep.afterPromptCaching * 0.8).toBeCloseTo(97.6, 10);
+    expect(report.finalMonthlyCost).toBeLessThanOrEqual(97.6);
+  });
+
+  it("Bug 3: never keeps a small model for must_stay_frontier and returns the cheapest frontier option", () => {
+    const line = makeLine({
+      modelId: "gpt-6-luna",
+      requestsPerMonth: 1_000_000,
+      avgInputTokens: 1_000,
+      avgOutputTokens: 200,
+      taskType: "chat",
+      qualityRequirement: "must_stay_frontier",
+      repeatedPrefixShare: 0,
+      batchableShare: 0,
+    });
+
+    const downgrade = downgradeOption(line);
+    expect(downgrade.recommendedModel.qualityTier).toBe("frontier");
+    expect(downgrade.recommendedMonthlyCost).toBeGreaterThan(
+      downgrade.currentMonthlyCost,
+    );
+
+    const report = optimiseLine(line);
+    expect(report.recommendedModel.qualityTier).toBe("frontier");
+    expect(report.finalMonthlyCost).toBeGreaterThan(report.baselineMonthlyCost);
+    expect(report.reason).toContain(
+      "Your requirement needs a frontier model; this is the cheapest one that meets it.",
+    );
+  });
+
+  it("never produces negative routing savings", () => {
+    const line = makeLine({
+      modelId: "gpt-6-luna",
+      requestsPerMonth: 1_000_000,
+      avgInputTokens: 500,
+      avgOutputTokens: 200,
+      taskType: "chat",
+      qualityRequirement: "good_enough",
+      repeatedPrefixShare: 0.9,
+      batchableShare: 1,
+    });
+
+    const cheap = getModelById("gpt-6-luna")!;
+    const expensive = getModelById("gpt-6.3-astra")!;
+    const qwenNoBatch = getModelById("Qwen/Qwen3.5-9B")!;
+
+    expect(routingSavings(line, cheap, expensive)).toBe(0);
+    expect(routingSavings(line, cheap, qwenNoBatch)).toBeGreaterThanOrEqual(0);
+    expect(routingSavings(line, cheap, expensive, -0.5)).toBe(0);
   });
 });

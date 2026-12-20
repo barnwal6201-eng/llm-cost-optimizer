@@ -50,6 +50,8 @@ export interface DowngradeOption {
   currentMonthlyCost: number;
   recommendedMonthlyCost: number;
   savings: number;
+  qualityRequirementMet: boolean;
+  qualityRequirementMessage: string | null;
 }
 
 export interface SavingsByLever {
@@ -78,6 +80,7 @@ export interface LineOptimisationReport {
   totalSavings: number;
   honestSmallSavings: boolean;
   savingsFlag: "honest small savings" | null;
+  qualityRequirementMet: boolean;
   costAfterStep: CostAfterStep;
   savingsByLever: SavingsByLever;
   steps: readonly LeverResult[];
