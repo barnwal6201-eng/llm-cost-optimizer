@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useRef, useState, type FormEvent } from "react";
 import { LeverSavingsChart } from "@/components/LeverSavingsChart";
 import {
   ASSUMED_COMMITTED_CAPACITY_DISCOUNT,
@@ -8,10 +9,23 @@ import {
   formatWholeDollars,
 } from "@/lib/cost/engine";
 import type { WorkloadResultsSummary } from "@/lib/cost/results";
+import { buildReportPayload } from "@/lib/reports/schema";
 
 interface ResultsViewProps {
   summary: WorkloadResultsSummary;
-  onEditInputs: () => void;
+  onEditInputs?: () => void;
+  savedReportId?: string;
+}
+
+interface ReportApiResponse {
+  ok: boolean;
+  id?: string;
+  reason?: string;
+}
+
+interface LeadApiResponse {
+  ok: boolean;
+  reason?: string;
 }
 
 function formatTokenPrice(pricePerMTok: number): string {
@@ -21,29 +35,201 @@ function formatTokenPrice(pricePerMTok: number): string {
   return `$${pricePerMTok.toFixed(2)}`;
 }
 
-export function ResultsView({ summary, onEditInputs }: ResultsViewProps) {
+function toPlainSaveReportError(reason?: string): string {
+  const defaultMessage = "Could not save this report right now. Please try again.";
+  if (!reason) {
+    return defaultMessage;
+  }
+  const technicalPattern =
+    /unrecognized|invalid input|expected |received |invalid_type|too_small|too_big|provider|inferred/i;
+  if (technicalPattern.test(reason)) {
+    return defaultMessage;
+  }
+  return reason;
+}
+
+export function ResultsView({
+  summary,
+  onEditInputs,
+  savedReportId,
+}: ResultsViewProps) {
   const [alertEmail, setAlertEmail] = useState("");
-  const [ctaClickedNote, setCtaClickedNote] = useState(false);
+  const [reportId, setReportId] = useState<string | null>(
+    savedReportId ?? null,
+  );
+  const [isSavingReport, setIsSavingReport] = useState(false);
+  const [saveReportError, setSaveReportError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const [leadEmail, setLeadEmail] = useState("");
+  const [isSubmittingLead, setIsSubmittingLead] = useState(false);
+  const [leadFeedback, setLeadFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const leadSectionRef = useRef<HTMLElement | null>(null);
+  const leadEmailInputRef = useRef<HTMLInputElement | null>(null);
 
   const routingPct = Math.round(DEFAULT_ROUTING_EASY_SHARE * 100);
   const committedPct = Math.round(ASSUMED_COMMITTED_CAPACITY_DISCOUNT * 100);
 
+  const reportPath = reportId ? `/r/${reportId}` : null;
+  const fullShareUrl =
+    reportPath && typeof window !== "undefined"
+      ? `${window.location.origin}${reportPath}`
+      : reportPath;
+
+  const handleSaveReport = async () => {
+    setIsSavingReport(true);
+    setSaveReportError(null);
+    setCopiedLink(false);
+
+    try {
+      const payload = buildReportPayload(summary);
+      const response = await fetch("/api/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json()) as ReportApiResponse;
+      if (!response.ok || !data.ok || !data.id) {
+        setSaveReportError(toPlainSaveReportError(data.reason));
+        return;
+      }
+      setReportId(data.id);
+    } catch {
+      setSaveReportError("Could not reach the report service. Please try again.");
+    } finally {
+      setIsSavingReport(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!fullShareUrl || typeof navigator === "undefined" || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(fullShareUrl);
+      setCopiedLink(true);
+    } catch {
+      setCopiedLink(false);
+    }
+  };
+
+  const handleMeterlineCtaClick = () => {
+    leadSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    leadEmailInputRef.current?.focus();
+  };
+
+  const handleLeadSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSubmittingLead(true);
+    setLeadFeedback(null);
+
+    try {
+      const response = await fetch("/api/lead", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: leadEmail,
+          ...(reportId ? { reportId } : {}),
+        }),
+      });
+      const data = (await response.json()) as LeadApiResponse;
+      if (!data.ok) {
+        setLeadFeedback({
+          kind: "error",
+          text: data.reason ?? "Could not save your email. Please try again.",
+        });
+        return;
+      }
+      setLeadFeedback({
+        kind: "success",
+        text: "Saved! We have recorded your email for this report.",
+      });
+    } catch {
+      setLeadFeedback({
+        kind: "error",
+        text: "Could not reach the email signup service. Please try again.",
+      });
+    } finally {
+      setIsSubmittingLead(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onEditInputs}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium text-zinc-800 transition hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-        >
-          <span aria-hidden="true">&larr;</span>
-          Edit workload inputs
-        </button>
-        <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-          {summary.lineEntries.length} workload{" "}
-          {summary.lineEntries.length === 1 ? "line" : "lines"} analysed
-        </span>
+        {onEditInputs ? (
+          <button
+            type="button"
+            onClick={onEditInputs}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium text-zinc-800 transition hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <span aria-hidden="true">&larr;</span>
+            Edit workload inputs
+          </button>
+        ) : (
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium text-zinc-800 transition hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <span aria-hidden="true">&larr;</span>
+            Calculate your own savings
+          </Link>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            {summary.lineEntries.length} workload{" "}
+            {summary.lineEntries.length === 1 ? "line" : "lines"} analysed
+          </span>
+          {!savedReportId ? (
+            <button
+              type="button"
+              onClick={handleSaveReport}
+              disabled={isSavingReport}
+              className="rounded-lg border border-blue-600 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-900 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-200 dark:hover:bg-blue-900/50"
+            >
+              {isSavingReport ? "Saving report..." : "Save this report"}
+            </button>
+          ) : null}
+        </div>
       </div>
+
+      {reportPath ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100"
+        >
+          <div className="min-w-0">
+            <span className="font-semibold">Shareable report link: </span>
+            <Link
+              href={reportPath}
+              className="underline break-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              {reportPath}
+            </Link>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="shrink-0 rounded-lg border border-emerald-700 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:border-emerald-600 dark:bg-zinc-900 dark:text-emerald-200"
+          >
+            {copiedLink ? "Copied" : "Copy link"}
+          </button>
+        </div>
+      ) : null}
+
+      {saveReportError ? (
+        <p
+          role="alert"
+          className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200"
+        >
+          {saveReportError}
+        </p>
+      ) : null}
 
       {/* Screenshot-friendly headline summary */}
       <section
@@ -116,20 +302,12 @@ export function ResultsView({ summary, onEditInputs }: ResultsViewProps) {
             </div>
             <button
               type="button"
-              onClick={() => setCtaClickedNote(true)}
+              onClick={handleMeterlineCtaClick}
               className="shrink-0 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
             >
               Capture more with Meterline
             </button>
           </div>
-          {ctaClickedNote ? (
-            <p
-              role="status"
-              className="mt-3 text-xs font-medium text-blue-900 dark:text-blue-200"
-            >
-              Meterline onboarding integration will be connected next.
-            </p>
-          ) : null}
         </section>
       ) : null}
 
@@ -281,6 +459,68 @@ export function ResultsView({ summary, onEditInputs }: ResultsViewProps) {
             </div>
           </article>
         ))}
+      </section>
+
+      {/* Email lead capture form below the results */}
+      <section
+        id="lead-email-section"
+        ref={leadSectionRef}
+        aria-labelledby="lead-email-heading"
+        className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs sm:p-6 dark:border-zinc-800 dark:bg-zinc-900"
+      >
+        <h2 id="lead-email-heading" className="text-lg font-semibold">
+          Get this report by email
+        </h2>
+        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+          Leave your email to receive this report and follow up on capturing
+          savings.
+        </p>
+
+        <form
+          onSubmit={handleLeadSubmit}
+          className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+        >
+          <div className="min-w-0 flex-1">
+            <label
+              htmlFor="lead-email-input"
+              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+            >
+              Work email
+            </label>
+            <input
+              id="lead-email-input"
+              ref={leadEmailInputRef}
+              type="email"
+              required
+              maxLength={254}
+              value={leadEmail}
+              onChange={(event) => setLeadEmail(event.target.value)}
+              placeholder="you@company.com"
+              className="mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus-visible:border-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={isSubmittingLead}
+            className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+          >
+            {isSubmittingLead ? "Sending..." : "Get this report by email"}
+          </button>
+        </form>
+
+        {leadFeedback ? (
+          <p
+            role={leadFeedback.kind === "error" ? "alert" : "status"}
+            className={
+              leadFeedback.kind === "error"
+                ? "mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-medium text-red-900 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200"
+                : "mt-3 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+            }
+          >
+            {leadFeedback.text}
+          </p>
+        ) : null}
       </section>
 
       {/* Assumptions */}
