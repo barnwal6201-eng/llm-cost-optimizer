@@ -50,10 +50,10 @@ interface WorkloadLineEditorProps {
 }
 
 const INPUT_CLASS =
-  "mt-1 block w-full min-w-0 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-xs transition focus-visible:border-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100";
+  "mt-1.5 block w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs transition focus-visible:border-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100";
 
 const ERROR_INPUT_CLASS =
-  "mt-1 block w-full min-w-0 rounded-lg border border-red-600 bg-white px-3 py-2 text-sm text-zinc-900 shadow-xs transition focus-visible:border-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:border-red-500 dark:bg-zinc-900 dark:text-zinc-100";
+  "mt-1.5 block w-full min-w-0 rounded-xl border border-red-600 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs transition focus-visible:border-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:border-red-500 dark:bg-zinc-950 dark:text-zinc-100";
 
 function FieldLabel({
   htmlFor,
@@ -68,12 +68,12 @@ function FieldLabel({
     <div className="flex flex-wrap items-center justify-between gap-1.5">
       <label
         htmlFor={htmlFor}
-        className="block text-sm font-medium text-zinc-800 dark:text-zinc-200"
+        className="block text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300"
       >
         {label}
       </label>
       {inferred ? (
-        <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+        <span className="inline-flex items-center rounded-full border border-amber-300/80 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/40 dark:text-amber-200">
           Inferred
         </span>
       ) : null}
@@ -129,18 +129,28 @@ export function WorkloadLineEditor({
   };
 
   const idPrefix = `workload-${line.localId}`;
+  const selectedModel = providerModels.find((m) => m.id === line.modelId);
+  const providerLabel =
+    PROVIDER_OPTIONS.find((p) => p.value === line.provider)?.label ??
+    line.provider;
 
   return (
-    <fieldset className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/50">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3 dark:border-zinc-800">
-        <legend className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-          Workload line {index + 1}
-        </legend>
+    <fieldset className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 dark:border-zinc-800 dark:bg-zinc-950/40">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center gap-2">
+          <legend className="inline-flex items-center rounded-md bg-slate-900 px-2.5 py-0.5 text-xs font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900">
+            Workload line {index + 1}
+          </legend>
+          <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+            {providerLabel}
+            {selectedModel ? ` · ${selectedModel.displayName}` : ""}
+          </span>
+        </div>
         {canRemove ? (
           <button
             type="button"
             onClick={onRemove}
-            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
             Remove line
           </button>
