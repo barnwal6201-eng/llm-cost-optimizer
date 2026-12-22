@@ -23,3 +23,6 @@
 **Learned:** Supabase does not grant API access to new tables by default, so the server got "permission denied" until I ran the grants. The terminal log showed the real error, while the UI only showed "Could not save".
 **Stuck on:** The "Unrecognized keys" bug. The report schema is strict, and the client sent fields it does not allow, so save returned 400 until the payload was limited to the allowed fields.
 **Tomorrow:** Vercel deploy with environment variables, README completion, and the remaining docs.
+
+## Day 5 — 2026-12-22
+**Shipped today:** Build RETRO.md, METRICES.md, LANDING_COPY and deploy on vercel.
