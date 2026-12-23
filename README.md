@@ -37,7 +37,7 @@ All variable names match `.env.example`:
 
 ## Live URL
 
-Live URL: TBD
+Live URL: (https://llm-cost-optimizer-bay-alpha.vercel.app/)
 
 ## Tests
 
@@ -66,10 +66,3 @@ npm run build
 - Routing easy-request share (`30%`) and committed-capacity discount (`20%`) use fixed assumed defaults rather than workload-specific benchmarks.
 - `POST /api/lead` persists lead emails in Supabase (`public.leads`) without sending emails yet (`RESEND_API_KEY` is not wired), and the `"Tell me when prices drop for my stack"` signup button is currently disabled.
 
-## Demo video
-
-_(add link here)_
-
-## Screenshots
-
-_(add at least 3)_
